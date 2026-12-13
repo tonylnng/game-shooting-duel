@@ -8,6 +8,13 @@ shooting-duel.toniclab.ai {
     Referrer-Policy "strict-origin-when-cross-origin"
   }
 
+  @websocket path /ws*
+  reverse_proxy @websocket https://shootingduel-ws:8444 {
+    transport http {
+      tls_insecure_skip_verify
+    }
+  }
+
   reverse_proxy https://shootingduel-web:8443 {
     transport http {
       tls_insecure_skip_verify

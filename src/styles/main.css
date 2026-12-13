@@ -366,6 +366,290 @@ button:active {
     0 10px 22px rgba(0, 0, 0, 0.45);
 }
 
+.lobby-dual-mode-row {
+  width: 92%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.mode-cta-btn {
+  padding: 11px 10px;
+  border-radius: 15px;
+  border: 3px solid #111827;
+  color: #ffffff;
+  font-weight: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 5px 0 #111827, 0 8px 18px rgba(0, 0, 0, 0.42);
+}
+
+.mode-cta-btn.solo {
+  background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 60%, #d97706 100%);
+}
+
+.mode-cta-btn.online {
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 60%, #1d4ed8 100%);
+}
+
+.mode-cta-main {
+  font-size: 15px;
+  letter-spacing: 0.4px;
+}
+
+.mode-cta-sub {
+  font-size: 10px;
+  opacity: 0.92;
+}
+
+/* Visual Inventory Grouped Layout */
+.inv-equipped-strip {
+  background: rgba(15, 23, 42, 0.86);
+  border: 2px solid #334155;
+  border-radius: 13px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.inv-equipped-slots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.inv-slot-tile {
+  position: relative;
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  border: 2px solid #22c55e;
+  border-radius: 11px;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: #ffffff;
+}
+
+.inv-slot-tag {
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #93c5fd;
+}
+
+.inv-slot-lvl {
+  font-size: 9.5px;
+  font-weight: 900;
+  background: #16a34a;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+
+.inv-up-dot {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+  color: #052e16;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inv-filter-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.inv-filter-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1.5px solid #475569;
+  color: #cbd5e1;
+  border-radius: 9px;
+  padding: 6px 3px;
+  font-size: 10.5px;
+  font-weight: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.inv-filter-btn.active {
+  background: linear-gradient(180deg, #3b82f6, #1d4ed8);
+  border-color: #93c5fd;
+  color: #ffffff;
+}
+
+.inv-category-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inv-category-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+  padding: 4px 8px;
+  background: rgba(30, 58, 138, 0.55);
+  border-left: 4px solid #fde047;
+  border-radius: 6px;
+}
+
+.inv-visual-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.inv-visual-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98));
+  border: 2px solid #475569;
+  border-radius: 12px;
+  padding: 7px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.inv-visual-card.rarity-RARE {
+  background: linear-gradient(180deg, rgba(30, 64, 175, 0.85), rgba(15, 23, 42, 0.96));
+  border-color: #60a5fa;
+}
+
+.inv-visual-card.rarity-EPIC {
+  background: linear-gradient(180deg, rgba(107, 33, 168, 0.85), rgba(15, 23, 42, 0.96));
+  border-color: #c084fc;
+}
+
+.inv-visual-card.equipped {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 1.5px #22c55e;
+}
+
+.inv-visual-card.locked {
+  opacity: 0.52;
+  filter: grayscale(0.35);
+}
+
+.inv-equipped-ribbon {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 900;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.inv-art-box {
+  width: 62px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, rgba(0, 0, 0, 0) 72%);
+  border-radius: 10px;
+}
+
+.inv-card-progress {
+  width: 100%;
+  height: 11px;
+  background: #090d16;
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.inv-card-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.inv-card-progress-text {
+  position: absolute;
+  inset: 0;
+  font-size: 8.5px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Gear Detail Modal & Online PvP Modal */
+.arcade-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 10, 22, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.arcade-modal-card {
+  width: 100%;
+  max-height: 88%;
+  overflow-y: auto;
+  background: linear-gradient(180deg, #172554, #0f172a);
+  border: 3px solid #60a5fa;
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.room-code-input {
+  width: 120px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 2px solid #60a5fa;
+  background: #090d16;
+  color: #fde047;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 4px;
+  text-align: center;
+  outline: none;
+}
+
+.room-code-display {
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: #fde047;
+  background: #090d16;
+  border: 2px dashed #fde047;
+  border-radius: 12px;
+  padding: 8px 16px;
+  text-align: center;
+}
+
 /* Bottom Tab Navigation */
 .lobby-bottom-nav {
   position: absolute;

@@ -19,12 +19,28 @@ services:
       timeout: 3s
       retries: 3
 
+  shootingduel-ws:
+    build:
+      context: .
+      dockerfile: Dockerfile.ws
+    image: shootingduel-ws:latest
+    container_name: shootingduel-ws
+    restart: unless-stopped
+    networks:
+      - shootingduel-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
   shootingduel-proxy:
     image: caddy:2-alpine
     container_name: shootingduel-proxy
     restart: unless-stopped
     depends_on:
       - shootingduel-web
+      - shootingduel-ws
     ports:
       - "80:80"
       - "443:443"

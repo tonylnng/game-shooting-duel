@@ -3,11 +3,14 @@ import { SoundEffects } from './audio/sfx';
 import { TacticalAiController } from './core/aiController';
 import { resolveShot } from './core/ballistics';
 import {
+  applyWallPatch,
   BEACH_MAX_X,
   BEACH_MIN_X,
   createIslandCover,
+  ENEMY_FIGHTER_Z,
   getCoverIntegrityPercent,
   isFighterCompletelyHiddenBehindCover,
+  PLAYER_FIGHTER_Z,
 } from './core/coverSystem';
 import {
   collectNearbyPickups,
@@ -37,12 +40,19 @@ import {
   PlayerProfile,
 } from './core/types';
 import { InputController } from './input/controls';
+import {
+  applyFairModeNormalization,
+  MultiplayerClient,
+  OnlineMatchStartInfo,
+  OnlineRole,
+  RelayPacket,
+} from './network/multiplayerClient';
 import { CameraDirector } from './scene/cameraDirector';
 import { CharacterAnimMode, CharacterRig } from './scene/characterRig';
 import { CoverAndPropsRenderer } from './scene/coverMesh';
 import { WorldBuilder } from './scene/worldBuilder';
 import { CombatHudUI } from './ui/hudUI';
-import { LobbyUI } from './ui/lobbyUI';
+import { LobbyUI, OnlineUiState } from './ui/lobbyUI';
 
 const EMOTES = ['GOOD LUCK!', 'GUESS WHERE I AM!', 'NICE SHOT!', 'GG!'];
 
@@ -51,6 +61,23 @@ class IslandSniperDuelGame {
   private phase: GamePhase = 'LOBBY';
   private phaseTimer = 0;
   private timeScale = 1.0;
+
+  private matchMode: 'AI' | 'ONLINE' = 'AI';
+  private onlineRole: OnlineRole = 'HOST';
+  private mp: MultiplayerClient;
+  private onlineUi: OnlineUiState = {
+    modalOpen: false,
+    connected: false,
+    onlineCount: 1,
+    statusText: '',
+    errorText: '',
+    waitingQuickMatch: false,
+    createdRoomCode: null,
+    statsMode: 'FAIR',
+    copiedLinkToast: false,
+  };
+  private hiderSyncAccum = 0;
+  private remoteTargetX = 2.45;
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -125,6 +152,52 @@ class IslandSniperDuelGame {
     this.input = new InputController(this.frameEl, this.cameraDirector, () => this.phase);
     this.ai = new TacticalAiController(this.profile.selectedArena);
 
+    this.mp = new MultiplayerClient({
+      onStatusChange: (connected, onlineCount) => {
+        this.onlineUi.connected = connected;
+        this.onlineUi.onlineCount = onlineCount;
+        if (this.phase === 'LOBBY' && this.onlineUi.modalOpen) {
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onQueueWaiting: () => {
+        this.onlineUi.waitingQuickMatch = true;
+        this.onlineUi.errorText = '';
+        if (this.phase === 'LOBBY') {
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onRoomCreated: (roomCode, statsMode) => {
+        this.onlineUi.createdRoomCode = roomCode;
+        this.onlineUi.statsMode = statsMode;
+        this.onlineUi.copiedLinkToast = false;
+        this.onlineUi.errorText = '';
+        if (this.phase === 'LOBBY') {
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onRoomError: (message) => {
+        this.onlineUi.errorText = message;
+        this.onlineUi.waitingQuickMatch = false;
+        if (this.phase === 'LOBBY') {
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onMatchStart: (info) => {
+        this.startOnlineMatch(info);
+      },
+      onRelayPacket: (packet) => {
+        this.handleOnlineRelayPacket(packet);
+      },
+      onOpponentLeft: () => {
+        if (this.matchMode === 'ONLINE' && this.phase !== 'LOBBY' && this.phase !== 'MATCH_RESULT') {
+          this.enemy.hp = 0;
+          this.hudUI.showEmoteToast('對手已離開連線 — 你獲勝！');
+          this.finishMatch();
+        }
+      },
+    });
+
     this.lobbyUI = new LobbyUI(uiRoot, this.sfx, {
       onArenaChanged: (arena) => {
         this.world.buildArena(arena);
@@ -133,8 +206,81 @@ class IslandSniperDuelGame {
       onAppearanceChanged: () => {
         this.rebuildLobbyScenePreview();
       },
-      onStartMatch: () => this.startMatch(),
+      onStartAiMatch: () => this.startAiMatch(),
       onOpenPackScreen: (rarity) => this.openPackFlow(rarity),
+      onOpenOnlineModal: () => {
+        this.onlineUi.modalOpen = true;
+        this.onlineUi.errorText = '';
+        this.onlineUi.statusText = '正在連接對戰伺服器...';
+        this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        this.mp.ensureConnected().then((ok) => {
+          if (!ok) {
+            this.onlineUi.errorText = '無法連線至對戰伺服器，請稍後再試';
+          }
+          if (this.phase === 'LOBBY') {
+            this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+          }
+        });
+      },
+      onCloseOnlineModal: () => {
+        this.mp.cancelQueue();
+        this.onlineUi.modalOpen = false;
+        this.onlineUi.waitingQuickMatch = false;
+        this.onlineUi.createdRoomCode = null;
+        this.onlineUi.errorText = '';
+        this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+      },
+      onToggleOnlineStatsMode: (mode) => {
+        this.onlineUi.statsMode = mode;
+        this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+      },
+      onQuickMatchOnline: async () => {
+        this.onlineUi.errorText = '';
+        const fighter = buildPlayerFighter(this.profile);
+        const ok = await this.mp.startQuickMatch(
+          fighter,
+          this.profile.selectedArena,
+          this.profile.wallTier
+        );
+        if (!ok) {
+          this.onlineUi.errorText = '連線失敗，請檢查網路狀態';
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onCreateOnlineRoom: async () => {
+        this.onlineUi.errorText = '';
+        const fighter = buildPlayerFighter(this.profile);
+        const ok = await this.mp.createRoom(
+          fighter,
+          this.profile.selectedArena,
+          this.profile.wallTier,
+          this.onlineUi.statsMode
+        );
+        if (!ok) {
+          this.onlineUi.errorText = '無法建立房間，請檢查連線';
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onJoinOnlineRoom: async (code) => {
+        if (code.length !== 4) {
+          this.onlineUi.errorText = '請輸入 4 位數字房號';
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+          return;
+        }
+        this.onlineUi.errorText = '';
+        const fighter = buildPlayerFighter(this.profile);
+        const ok = await this.mp.joinRoom(code, fighter, this.profile.wallTier);
+        if (!ok) {
+          this.onlineUi.errorText = '無法連接對戰伺服器';
+          this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+        }
+      },
+      onCancelOnlineWait: () => {
+        this.mp.cancelQueue();
+        this.onlineUi.waitingQuickMatch = false;
+        this.onlineUi.createdRoomCode = null;
+        this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+      },
     });
     this.hudUI = new CombatHudUI(uiRoot, this.sfx);
 
@@ -144,7 +290,18 @@ class IslandSniperDuelGame {
     this.world.buildArena(this.profile.selectedArena);
     this.rebuildLobbyScenePreview();
 
-    if (this.profile.pendingPacks.length > 0) {
+    // Check URL invite link `?room=1234` for 1-click friend duel join!
+    const urlParams = new URLSearchParams(window.location.search);
+    const inviteRoom = urlParams.get('room')?.trim();
+    if (inviteRoom && /^\d{4}$/.test(inviteRoom)) {
+      window.history.replaceState({}, '', window.location.pathname);
+      this.enterLobby();
+      this.onlineUi.modalOpen = true;
+      this.onlineUi.statusText = `正在加入房間 ${inviteRoom}...`;
+      this.lobbyUI.renderLobby(this.profile, this.onlineUi);
+      const fighter = buildPlayerFighter(this.profile);
+      this.mp.joinRoom(inviteRoom, fighter, this.profile.wallTier);
+    } else if (this.profile.pendingPacks.length > 0) {
       const starterPack = this.profile.pendingPacks.shift()!;
       saveProfile(this.profile);
       this.openPackFlow(starterPack);
@@ -187,20 +344,83 @@ class IslandSniperDuelGame {
   }
 
   private enterLobby(): void {
+    if (this.matchMode === 'ONLINE') {
+      this.mp.leaveMatch();
+      this.matchMode = 'AI';
+    }
+    this.onlineUi.modalOpen = false;
+    this.onlineUi.waitingQuickMatch = false;
+    this.onlineUi.createdRoomCode = null;
     this.phase = 'LOBBY';
     this.timeScale = 1.0;
     this.scopeOverlayEl.classList.add('hidden');
     this.rebuildLobbyScenePreview();
-    this.lobbyUI.renderLobby(this.profile);
+    this.lobbyUI.renderLobby(this.profile, this.onlineUi);
   }
 
-  private startMatch(): void {
+  private startAiMatch(): void {
+    this.matchMode = 'AI';
     const arena = this.profile.selectedArena;
     this.ai.setArena(arena);
     this.world.buildArena(arena);
 
     this.player = buildPlayerFighter(this.profile);
     this.enemy = buildEnemyFighter(arena, this.player.combatPower);
+    const enemyWallTier = arena === 'NEON_HARBOR' ? 4 : arena === 'RED_CANYON' ? 2 : 1;
+
+    this.initializeMatchWorld(arena, this.profile.wallTier, enemyWallTier, '🤖 單人 VS AI');
+  }
+
+  private startOnlineMatch(info: OnlineMatchStartInfo): void {
+    this.matchMode = 'ONLINE';
+    this.onlineRole = info.role;
+    this.onlineUi.modalOpen = false;
+    this.onlineUi.waitingQuickMatch = false;
+    this.onlineUi.createdRoomCode = null;
+
+    const arena = info.arena;
+    this.world.buildArena(arena);
+
+    let localPlayer = buildPlayerFighter(this.profile);
+    let remoteEnemy: FighterState = {
+      ...info.opponentFighter,
+      side: 'ENEMY',
+      z: ENEMY_FIGHTER_Z,
+      x: 2.45,
+      injuries: { brokenArm: false, brokenLeg: false },
+    };
+
+    let pWallTier = this.profile.wallTier;
+    let eWallTier = info.opponentWallTier;
+
+    if (info.statsMode === 'FAIR') {
+      localPlayer = applyFairModeNormalization(localPlayer);
+      remoteEnemy = applyFairModeNormalization(remoteEnemy);
+      localPlayer.side = 'PLAYER';
+      localPlayer.z = PLAYER_FIGHTER_Z;
+      remoteEnemy.side = 'ENEMY';
+      remoteEnemy.z = ENEMY_FIGHTER_Z;
+      pWallTier = 2;
+      eWallTier = 2;
+    }
+
+    this.player = localPlayer;
+    this.enemy = remoteEnemy;
+    this.remoteTargetX = remoteEnemy.x;
+
+    const badge =
+      info.statsMode === 'FAIR'
+        ? `⚔️ 真人 1v1 • 房號 ${info.roomCode} (公平模式)`
+        : `⚔️ 真人 1v1 • 房號 ${info.roomCode} (裝備模式)`;
+    this.initializeMatchWorld(arena, pWallTier, eWallTier, badge);
+  }
+
+  private initializeMatchWorld(
+    arena: typeof this.profile.selectedArena,
+    playerWallTier: number,
+    enemyWallTier: number,
+    vsModeBadge: string
+  ): void {
     this.matchCashPickupBonus = 0;
     this.playerLastDmgDisplay = 0;
     this.enemyLastDmgDisplay = 0;
@@ -212,10 +432,9 @@ class IslandSniperDuelGame {
 
     this.enemyRig.applyAppearance(this.enemy.outfitColors, '#374151', this.enemy.gender);
     this.enemyRig.resetPose();
-    this.enemyRig.root.visible = false; // Completely invisible behind intact wall at start!
+    this.enemyRig.root.visible = false;
 
-    const enemyWallTier = arena === 'NEON_HARBOR' ? 4 : arena === 'RED_CANYON' ? 2 : 1;
-    const pCover = createIslandCover('PLAYER', arena, this.profile.wallTier);
+    const pCover = createIslandCover('PLAYER', arena, playerWallTier);
     const eCover = createIslandCover('ENEMY', arena, enemyWallTier);
 
     this.playerBlocks = pCover.blocks;
@@ -234,8 +453,21 @@ class IslandSniperDuelGame {
     );
 
     this.phase = 'VS_INTRO';
-    this.phaseTimer = 2.2;
-    this.lobbyUI.renderVsScreen(this.player, this.enemy);
+    this.phaseTimer = 2.3;
+    this.lobbyUI.renderVsScreen(this.player, this.enemy, vsModeBadge);
+  }
+
+  private mountCombatHudIfNeeded(): void {
+    if (!this.hudMountedForMatch()) {
+      this.hudUI.mount(this.player, this.enemy, this.input, () => {
+        const msg = EMOTES[this.emoteIdx % EMOTES.length];
+        this.emoteIdx++;
+        this.hudUI.showEmoteToast(`💬 ${this.player.name}: ${msg}`);
+        if (this.matchMode === 'ONLINE') {
+          this.mp.sendRelay({ kind: 'EMOTE', text: `${this.player.name}: ${msg}` });
+        }
+      });
+    }
   }
 
   private beginEnemyHidingCountdown(nowSec: number): void {
@@ -258,22 +490,20 @@ class IslandSniperDuelGame {
     }
     this.ensureValidSelectedAmmo(this.player);
 
-    this.enemyPickups = spawnTurnPickups(
-      'ENEMY',
-      nowSec,
-      this.enemy.hp / this.enemy.maxHp,
-      getCoverIntegrityPercent(this.enemyBlocks)
-    );
-    this.ai.resetForHiding(this.enemy, this.enemyBlocks);
+    if (this.matchMode === 'AI') {
+      this.enemyPickups = spawnTurnPickups(
+        'ENEMY',
+        nowSec,
+        this.enemy.hp / this.enemy.maxHp,
+        getCoverIntegrityPercent(this.enemyBlocks)
+      );
+      this.ai.resetForHiding(this.enemy, this.enemyBlocks);
+    } else {
+      this.enemyPickups = [];
+    }
     this.syncEnemyBlindCoverVisibility();
 
-    if (!this.hudMountedForMatch()) {
-      this.hudUI.mount(this.player, this.enemy, this.input, () => {
-        const msg = EMOTES[this.emoteIdx % EMOTES.length];
-        this.emoteIdx++;
-        this.hudUI.showEmoteToast(`💬 ${msg}`);
-      });
-    }
+    this.mountCombatHudIfNeeded();
     this.hudUI.hideImpactCallout();
   }
 
@@ -281,11 +511,6 @@ class IslandSniperDuelGame {
     return document.getElementById('hud-p-hp-fill') !== null;
   }
 
-  /**
-   * Guarantees 100% blind cover: whenever the enemy is behind intact cover blocks,
-   * their 3D rig (including hair, hat, gun, and toon outline) cannot leak a single pixel!
-   * They ONLY become visible when peeking across open gaps/flanks or behind destroyed wall holes.
-   */
   private syncEnemyBlindCoverVisibility(): void {
     const hidden = isFighterCompletelyHiddenBehindCover(this.enemy, this.enemyBlocks);
     this.enemyRig.root.visible = !hidden;
@@ -312,13 +537,13 @@ class IslandSniperDuelGame {
     this.timeScale = 1.0;
     this.outOfAmmoDelayTimer = -1;
     this.playerVelX = 0;
+    this.hiderSyncAccum = 0;
     this.input.resetPhasePointers();
     this.scopeOverlayEl.classList.add('hidden');
     this.hudUI.hideImpactCallout();
     this.playerRig.resetPose();
     this.enemyRig.resetPose();
     this.playerRig.root.visible = true;
-    // Distant enemy sniper stands at center gap / behind wall ready to shoot (without any laser pointer!)
     this.enemy.x = 0;
     this.enemyRig.root.visible = true;
 
@@ -332,17 +557,21 @@ class IslandSniperDuelGame {
       getCoverIntegrityPercent(this.playerBlocks)
     );
     this.periodicPickupTimer = 2.6;
+
+    this.mountCombatHudIfNeeded();
   }
 
   private beginPlayerHiding(): void {
     this.phase = 'PLAYER_HIDING';
-    this.phaseTimer = 11.5;
+    this.phaseTimer = this.matchMode === 'ONLINE' ? 19.0 : 11.5;
     this.outOfAmmoDelayTimer = -1;
 
-    if (!this.ai.hasAnyAmmo(this.enemy)) {
-      this.enemy.ammo.STANDARD = 2;
+    if (this.matchMode === 'AI') {
+      if (!this.ai.hasAnyAmmo(this.enemy)) {
+        this.enemy.ammo.STANDARD = 2;
+      }
+      this.ai.resetForShooting();
     }
-    this.ai.resetForShooting();
   }
 
   private ensureValidSelectedAmmo(fighter: FighterState): void {
@@ -377,6 +606,18 @@ class IslandSniperDuelGame {
       targetBarrels: this.enemyBarrels,
       targetDecoys: this.enemyDecoys,
     });
+
+    if (this.matchMode === 'ONLINE') {
+      this.mp.sendRelay({
+        kind: 'SHOT_FIRED',
+        aimPoint,
+        ammo,
+        shooterAmmoAfter: { ...this.player.ammo },
+        resolution: res,
+        targetHpAfter: this.enemy.hp,
+        targetInjuriesAfter: { ...this.enemy.injuries },
+      });
+    }
 
     const isExplosion = Boolean(res.barrelTriggered || ammo === 'BUNKER_BUSTER');
     this.coverRenderer.spawnShotEffects(res.segments, res.impactPoint, {
@@ -429,7 +670,6 @@ class IslandSniperDuelGame {
       }
       saveProfile(this.profile);
 
-      // Reveal enemy on slow-mo Impact Cam!
       this.scopeOverlayEl.classList.add('hidden');
       this.enemyRig.root.visible = true;
       this.enemyRig.triggerRagdoll(res.hitZone, -1);
@@ -447,7 +687,6 @@ class IslandSniperDuelGame {
       return;
     }
 
-    // Re-evaluate visibility in case our shot blew open the block shielding the enemy!
     this.syncEnemyBlindCoverVisibility();
     this.ensureValidSelectedAmmo(this.player);
 
@@ -459,6 +698,128 @@ class IslandSniperDuelGame {
     if (remaining <= 0) {
       this.hudUI.showEmoteToast('OUT OF BULLETS!');
       this.outOfAmmoDelayTimer = 0.85;
+      if (this.matchMode === 'ONLINE') {
+        this.mp.sendRelay({ kind: 'SHOOTER_OUT_OF_AMMO' });
+      }
+    }
+  }
+
+  /**
+   * Handles real-time WebSocket relay packets from our human opponent in 2P Online PvP!
+   */
+  private handleOnlineRelayPacket(packet: RelayPacket): void {
+    if (this.matchMode !== 'ONLINE') return;
+
+    switch (packet.kind) {
+      case 'EMOTE':
+        this.hudUI.showEmoteToast(`💬 ${packet.text}`);
+        break;
+
+      case 'HIDER_STATE':
+        this.remoteTargetX = packet.x;
+        this.enemy.stance = packet.stance;
+        this.enemy.diveTimer = packet.diveTimer;
+        this.enemy.diveDir = packet.diveDir;
+        this.enemy.hp = packet.hp;
+        this.enemy.ammo = packet.ammo;
+        break;
+
+      case 'DECOY_SPAWNED':
+        this.enemyDecoys.push({
+          ...packet.decoy,
+          side: 'ENEMY',
+          z: this.enemy.z + 0.25,
+        });
+        break;
+
+      case 'WALL_PATCHED':
+        applyWallPatch(this.enemyBlocks, packet.nearX, 4);
+        break;
+
+      case 'SHOOTER_OUT_OF_AMMO':
+        if (this.phase === 'PLAYER_HIDING' || this.phase === 'TIME_TO_HIDE_COUNTDOWN') {
+          this.enemy.injuries.brokenArm = false;
+          this.hudUI.showEmoteToast(`${this.enemy.name}: 子彈用盡！輪到你反擊`);
+          this.outOfAmmoDelayTimer = 0.85;
+        }
+        break;
+
+      case 'SHOT_FIRED': {
+        this.enemy.ammo = packet.shooterAmmoAfter;
+        this.sfx.playSniperShot(packet.ammo);
+
+        // Apply authoritative shot against local player's island!
+        // Remap enemy-space block/barrel/decoy IDs to PLAYER side by running resolveShot on local island
+        // and syncing authoritative HP & injury outcome!
+        const localAim = {
+          x: packet.aimPoint.x,
+          y: packet.aimPoint.y,
+          z: 13.8,
+        };
+        const localRes = resolveShot({
+          shooter: this.enemy,
+          target: this.player,
+          aimPoint: localAim,
+          ammo: packet.ammo,
+          targetBlocks: this.playerBlocks,
+          targetBarrels: this.playerBarrels,
+          targetDecoys: this.playerDecoys,
+        });
+
+        this.player.hp = packet.targetHpAfter;
+        this.player.injuries = { ...packet.targetInjuriesAfter };
+
+        const isExplosion = Boolean(
+          localRes.barrelTriggered || packet.ammo === 'BUNKER_BUSTER'
+        );
+        this.coverRenderer.spawnShotEffects(localRes.segments, localRes.impactPoint, {
+          colorHex: 0xff6677,
+          explosion: isExplosion,
+          debrisColor: localRes.decoyHit ? '#d4a373' : undefined,
+        });
+
+        if (isExplosion) {
+          this.sfx.playExplosion();
+          this.cameraDirector.triggerShake(0.32, 0.38);
+        } else if (localRes.ricocheted) {
+          this.sfx.playRicochet();
+        } else if (
+          localRes.destroyedBlockIds.length > 0 ||
+          localRes.damagedBlockIds.length > 0
+        ) {
+          this.sfx.playWallHit('BRICK');
+        }
+
+        if (packet.resolution.decoyHit && !packet.resolution.hitFighter) {
+          this.sfx.playDecoyBaited();
+          this.profile.stats.decoysBaited += 1;
+          const q = recordQuestProgress(this.profile, 'DECOY_BAITS', 1);
+          if (q) this.hudUI.showQuestToast(q);
+          saveProfile(this.profile);
+          this.hudUI.spawnPopup('🎭 成功誘騙對手子彈!', 50, 44, '#4ade80');
+        }
+
+        if (packet.resolution.hitFighter) {
+          this.sfx.playBodyImpact(packet.resolution.hitZone === 'HEAD');
+          this.playerLastDmgDisplay = packet.resolution.damageDealt;
+          this.dmgClearTimer = 2.1;
+
+          this.playerRig.triggerRagdoll(packet.resolution.hitZone, 1);
+          this.cameraDirector.setImpactTarget(
+            { x: this.player.x, y: 0.9, z: this.player.z },
+            'PLAYER'
+          );
+          this.hudUI.showImpactCallout(packet.resolution);
+
+          this.enemy.injuries.brokenArm = false;
+          this.phase = 'IMPACT_CAM';
+          this.timeScale = 0.36;
+          this.phaseTimer = 1.65;
+          this.impactNextPhase =
+            this.player.hp <= 0 ? 'MATCH_RESULT' : 'ENEMY_HIDING_COUNTDOWN';
+        }
+        break;
+      }
     }
   }
 
@@ -529,6 +890,10 @@ class IslandSniperDuelGame {
   }
 
   private finishMatch(): void {
+    if (this.matchMode === 'ONLINE') {
+      this.mp.leaveMatch();
+      this.matchMode = 'AI';
+    }
     this.phase = 'MATCH_RESULT';
     this.timeScale = 1.0;
     this.scopeOverlayEl.classList.add('hidden');
@@ -643,7 +1008,12 @@ class IslandSniperDuelGame {
       this.phaseTimer -= rawDt;
       this.playerRig.update(rawDt, nowSec, 'LOBBY', this.player);
       if (this.phaseTimer <= 0) {
-        this.beginEnemyHidingCountdown(nowSec);
+        if (this.matchMode === 'ONLINE' && this.onlineRole === 'GUEST') {
+          // GUEST hides on Round 1 while HOST shoots!
+          this.beginTimeToHideCountdown(nowSec);
+        } else {
+          this.beginEnemyHidingCountdown(nowSec);
+        }
       }
       return;
     }
@@ -661,15 +1031,19 @@ class IslandSniperDuelGame {
       bannerTitle = 'ENEMY HIDING';
       bannerNumber = `${Math.max(1, Math.ceil(this.phaseTimer))}`;
 
-      this.ai.updateHiding(
-        simDt,
-        this.enemy,
-        this.enemyBlocks,
-        this.enemyPickups,
-        this.enemyDecoys,
-        nowSec
-      );
-      collectNearbyPickups(this.enemy, this.enemyBlocks, this.enemyPickups);
+      if (this.matchMode === 'AI') {
+        this.ai.updateHiding(
+          simDt,
+          this.enemy,
+          this.enemyBlocks,
+          this.enemyPickups,
+          this.enemyDecoys,
+          nowSec
+        );
+        collectNearbyPickups(this.enemy, this.enemyBlocks, this.enemyPickups);
+      } else {
+        this.enemy.x += (this.remoteTargetX - this.enemy.x) * Math.min(1, simDt * 18);
+      }
       this.syncEnemyBlindCoverVisibility();
 
       this.playerRig.update(simDt, nowSec, 'OVERWATCH', this.player);
@@ -680,7 +1054,7 @@ class IslandSniperDuelGame {
       }
     } else if (this.phase === 'PLAYER_SHOOTING') {
       this.phaseTimer -= rawDt;
-      if (this.phaseTimer > 14.2) {
+      if (this.phaseTimer > 15.2) {
         bannerTitle = 'FIRE!';
       }
 
@@ -691,18 +1065,22 @@ class IslandSniperDuelGame {
         this.player.selectedAmmo = switchedAmmo;
       }
 
-      const spawnedEnemyDecoy = this.ai.updateHiding(
-        simDt,
-        this.enemy,
-        this.enemyBlocks,
-        this.enemyPickups,
-        this.enemyDecoys,
-        nowSec
-      );
-      if (spawnedEnemyDecoy) {
-        this.enemyDecoys.push(spawnedEnemyDecoy);
+      if (this.matchMode === 'AI') {
+        const spawnedEnemyDecoy = this.ai.updateHiding(
+          simDt,
+          this.enemy,
+          this.enemyBlocks,
+          this.enemyPickups,
+          this.enemyDecoys,
+          nowSec
+        );
+        if (spawnedEnemyDecoy) {
+          this.enemyDecoys.push(spawnedEnemyDecoy);
+        }
+        collectNearbyPickups(this.enemy, this.enemyBlocks, this.enemyPickups);
+      } else {
+        this.enemy.x += (this.remoteTargetX - this.enemy.x) * Math.min(1, simDt * 20);
       }
-      collectNearbyPickups(this.enemy, this.enemyBlocks, this.enemyPickups);
       this.syncEnemyBlindCoverVisibility();
 
       if (this.input.consumeFireCancelled()) {
@@ -718,6 +1096,9 @@ class IslandSniperDuelGame {
       } else if (this.input.consumeFireRequest()) {
         this.firePlayerShot();
       } else if (this.phaseTimer <= 0) {
+        if (this.matchMode === 'ONLINE') {
+          this.mp.sendRelay({ kind: 'SHOOTER_OUT_OF_AMMO' });
+        }
         this.beginTimeToHideCountdown(nowSec);
       }
 
@@ -756,6 +1137,7 @@ class IslandSniperDuelGame {
       bannerNumber = `${Math.max(1, Math.ceil(this.phaseTimer))}`;
 
       this.updatePlayerHidingMovement(simDt, nowSec);
+      this.streamOnlineHiderState(rawDt);
       this.playerRig.update(simDt, nowSec, 'COMBAT', this.player);
       this.enemyRig.update(simDt, nowSec, 'OVERWATCH', this.enemy);
 
@@ -765,6 +1147,7 @@ class IslandSniperDuelGame {
     } else if (this.phase === 'PLAYER_HIDING') {
       this.phaseTimer -= rawDt;
       this.updatePlayerHidingMovement(simDt, nowSec);
+      this.streamOnlineHiderState(rawDt);
 
       this.periodicPickupTimer -= simDt;
       if (this.periodicPickupTimer <= 0) {
@@ -784,8 +1167,7 @@ class IslandSniperDuelGame {
         if (this.outOfAmmoDelayTimer <= 0) {
           this.beginEnemyHidingCountdown(nowSec);
         }
-      } else {
-        // Pure blind-guess shooting from AI — ZERO laser pointer, ZERO telegraph!
+      } else if (this.matchMode === 'AI') {
         const fired = this.ai.updateShooting(
           simDt,
           this.enemy,
@@ -800,6 +1182,8 @@ class IslandSniperDuelGame {
         } else if (this.phaseTimer <= 0) {
           this.beginEnemyHidingCountdown(nowSec);
         }
+      } else if (this.phaseTimer <= 0) {
+        this.beginEnemyHidingCountdown(nowSec);
       }
 
       this.playerRig.update(simDt, nowSec, 'COMBAT', this.player);
@@ -829,6 +1213,23 @@ class IslandSniperDuelGame {
     });
   }
 
+  private streamOnlineHiderState(dt: number): void {
+    if (this.matchMode !== 'ONLINE') return;
+    this.hiderSyncAccum += dt;
+    if (this.hiderSyncAccum >= 0.05) {
+      this.hiderSyncAccum = 0;
+      this.mp.sendRelay({
+        kind: 'HIDER_STATE',
+        x: this.player.x,
+        stance: this.player.stance,
+        diveTimer: this.player.diveTimer,
+        diveDir: this.player.diveDir,
+        hp: this.player.hp,
+        ammo: { ...this.player.ammo },
+      });
+    }
+  }
+
   private updatePlayerHidingMovement(dt: number, nowSec: number): void {
     this.playerDiveCooldown = Math.max(0, this.playerDiveCooldown - dt);
     const snap = this.input.readHidingInput();
@@ -836,7 +1237,7 @@ class IslandSniperDuelGame {
     if (snap.consumeDeployDecoy && this.player.decoyCharges > 0) {
       this.player.decoyCharges -= 1;
       this.sfx.playUiClick();
-      this.playerDecoys.push({
+      const decoy: CardboardDecoy = {
         id: `DECOY_P_${Math.round(nowSec * 100)}`,
         side: 'PLAYER',
         x: this.player.x,
@@ -844,7 +1245,11 @@ class IslandSniperDuelGame {
         active: true,
         hp: 1,
         spawnTime: nowSec,
-      });
+      };
+      this.playerDecoys.push(decoy);
+      if (this.matchMode === 'ONLINE') {
+        this.mp.sendRelay({ kind: 'DECOY_SPAWNED', decoy });
+      }
       this.hudUI.spawnPopup('🎭 DECOY DEPLOYED!', 50, 54, '#fde047');
     }
 
@@ -889,7 +1294,6 @@ class IslandSniperDuelGame {
         const maxSpeed = this.player.moveSpeed * legMult * stanceMult;
         const targetVelX = Math.abs(snap.moveX) > 0.04 ? snap.moveX * maxSpeed : 0;
 
-        // Silky inertial velocity interpolation (instant responsive acceleration + smooth stop!)
         const smoothRate = Math.abs(targetVelX) > 0.05 ? 26 : 20;
         this.playerVelX += (targetVelX - this.playerVelX) * (1 - Math.exp(-smoothRate * dt));
         if (Math.abs(this.playerVelX) < 0.02 && targetVelX === 0) {
@@ -913,6 +1317,9 @@ class IslandSniperDuelGame {
       this.sfx.playPickup(ev.pickup.kind);
       if (ev.cashEarned) {
         this.matchCashPickupBonus += ev.cashEarned;
+      }
+      if (ev.pickup.kind === 'WALL_PATCH' && this.matchMode === 'ONLINE') {
+        this.mp.sendRelay({ kind: 'WALL_PATCHED', nearX: this.player.x });
       }
       const screenPctX = Math.max(15, Math.min(85, 50 + (ev.pickup.x / 5.0) * 38));
       const color =

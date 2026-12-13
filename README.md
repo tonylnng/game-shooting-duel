@@ -39,7 +39,8 @@ flowchart LR
 | **Tactical Special Ammo** | Collect glowing beach rounds: **Armor-Piercing** (`[2] PIERCE` wall-bangs straight through intact brick for a `BLIND SHOT!`), **Bunker-Buster** (`[3] BUSTER` blasts a `3x3` crater in cover), and **Scatter Shot** (`[4] SCATTER` fires a 3-pellet horizontal spread for wide blind guesses). |
 | **Tactical Limb Injuries** | Locational hits apply real duel debuffs: **Headshot** (`1.6x` critical damage), **Broken Arm** (`+85%` sniper scope sway on the victim's next shooting turn), and **Broken Leg** (`-35%` horizontal beach dodge speed). |
 | **Multi-Material Cover & Props** | Walls combine **Wood Planks** (1 HP, splinters & allows bullet penetration), **Masonry Brick** (2 HP, cracks then shatters), and **Ricochet Steel Deflectors** (banks bullets inward behind cover for `RICOCHET!` shots), flanked by **Explosive Barrels** (`BARREL BLAST!`) and **Wall-Patch Pickups**. |
-| **Cel-Shaded Anime Agents** | Switch freely in the Lobby between **NOVA** (Blonde High-Ponytail Phantom Agent) and **KAI** (Silver-Hair Cyber-Goggle Tactical Ace), rendered with 4-band toon shading, manga ink outlines, and dynamic gear colors. |
+| **Real-Time 2P Online PvP + Solo VS AI** | Dual Lobby modes: play **Solo VS AI** against arena bots, or enter **2-Player Online PvP** over encrypted WebSockets (`wss://`) with **Quick Match**, **4-Digit Friend Room Codes**, **1-Click Invite Links (`?room=XXXX`)**, and **Fair Competitive vs. Full Gear** stats modes. |
+| **Cel-Shaded Anime Agents & SVG Loadout** | Switch freely between **NOVA** and **KAI**, and manage gear in a **Visual Grouped Inventory** featuring custom colored SVG artwork across 4 distinct categories (`Weapons`, `Tops`, `Pants`, `Shoes`). |
 
 ---
 
