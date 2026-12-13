@@ -2,17 +2,37 @@ import * as THREE from 'three';
 import { ENEMY_WALL_Z, PLAYER_FIGHTER_Z, PLAYER_WALL_Z } from '../core/coverSystem';
 import { GamePhase, Vec3 } from '../core/types';
 
+/**
+ * Computes vertical FOV (degrees) required so horizontal FOV is AT LEAST `minHorizDeg`
+ * even on ultra-tall 19.5:9 or 20:9 smartphone screens (`aspect ~ 0.45`).
+ */
+export function computeAdaptiveVerticalFov(
+  minHorizDeg: number,
+  aspect: number,
+  minVertDeg: number
+): number {
+  const safeAspect = Math.max(0.36, aspect);
+  const hRad = THREE.MathUtils.degToRad(minHorizDeg);
+  const vRad = 2 * Math.atan(Math.tan(hRad / 2) / safeAspect);
+  const vDeg = THREE.MathUtils.radToDeg(vRad);
+  return Math.max(minVertDeg, Math.min(88, vDeg));
+}
+
 export class CameraDirector {
   public readonly camera: THREE.PerspectiveCamera;
+  private aspect = 9 / 16;
 
   private targetPos = new THREE.Vector3(0, 1.8, 19.5);
-  private targetLook = new THREE.Vector3(0, 1.15, 15.2);
-  private currentLook = new THREE.Vector3(0, 1.15, 15.2);
+  private targetLook = new THREE.Vector3(0, 1.15, 14.7);
+  private currentLook = new THREE.Vector3(0, 1.15, 14.7);
   private targetFov = 42;
 
-  // Sniper Scope Aim State (world coordinates on Enemy Wall Z plane)
+  // Sniper Scope Aim State (desired vs smoothed world coordinates on Enemy Wall Z plane)
+  public scopeDesiredX = 0;
+  public scopeDesiredY = 1.18;
   public scopeBaseX = 0;
   public scopeBaseY = 1.18;
+
   private swayOffsetX = 0;
   private swayOffsetY = 0;
   private recoilKickY = 0;
@@ -20,34 +40,33 @@ export class CameraDirector {
   private shakeIntensity = 0;
 
   // Impact Cam Focus
-  private impactFocus = new THREE.Vector3(0, 1.0, -15.2);
+  private impactFocus = new THREE.Vector3(0, 1.0, -14.7);
   private impactSide: 'PLAYER' | 'ENEMY' = 'ENEMY';
 
   constructor(aspect = 9 / 16) {
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 140);
+    this.aspect = aspect;
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 150);
     this.camera.position.copy(this.targetPos);
     this.camera.lookAt(this.currentLook);
   }
 
   public setAspect(aspect: number): void {
+    this.aspect = aspect;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
   }
 
   public resetScopeAim(): void {
+    this.scopeDesiredX = 0;
+    this.scopeDesiredY = 1.18;
     this.scopeBaseX = 0;
     this.scopeBaseY = 1.18;
     this.recoilKickY = 0;
   }
 
   public panScope(deltaX: number, deltaY: number): void {
-    this.scopeBaseX = Math.max(-5.2, Math.min(5.2, this.scopeBaseX + deltaX));
-    this.scopeBaseY = Math.max(0.12, Math.min(2.45, this.scopeBaseY + deltaY));
-  }
-
-  public setScopeNormalized(nx: number, ny: number): void {
-    this.scopeBaseX = Math.max(-5.2, Math.min(5.2, nx * 5.0));
-    this.scopeBaseY = Math.max(0.12, Math.min(2.45, 1.2 + ny * 1.25));
+    this.scopeDesiredX = Math.max(-6.1, Math.min(6.1, this.scopeDesiredX + deltaX));
+    this.scopeDesiredY = Math.max(0.1, Math.min(2.65, this.scopeDesiredY + deltaY));
   }
 
   public triggerRecoil(): void {
@@ -86,18 +105,21 @@ export class CameraDirector {
     }
 
     if (phase === 'LOBBY' || phase === 'PACK_OPENING' || phase === 'VS_INTRO') {
-      // Hero 3/4 character showcase matching 00:04 of the video
-      this.targetPos.set(playerX + 0.15, 1.32, PLAYER_FIGHTER_Z + 4.65);
+      this.targetPos.set(playerX + 0.15, 1.32, PLAYER_FIGHTER_Z + 4.75);
       this.targetLook.set(playerX, 0.98, PLAYER_FIGHTER_Z);
-      this.targetFov = 40;
+      this.targetFov = computeAdaptiveVerticalFov(26, this.aspect, 40);
     } else if (phase === 'ENEMY_HIDING_COUNTDOWN') {
-      // Behind-player overwatch looking across lagoon toward enemy cover walls (00:29)
-      this.targetPos.set(playerX * 0.35, 2.35, PLAYER_FIGHTER_Z + 4.6);
+      // Wide overwatch across lagoon showing full width of enemy island
+      this.targetPos.set(playerX * 0.25, 2.55, PLAYER_FIGHTER_Z + 5.6);
       this.targetLook.set(0, 1.15, -8.5);
-      this.targetFov = 45;
+      this.targetFov = computeAdaptiveVerticalFov(44, this.aspect, 46);
     } else if (phase === 'PLAYER_SHOOTING') {
-      // Zoomed Sniper Scope Optics positioned just ahead of player's cover wall so own wall never clips!
-      const baseAmp = brokenArmActive ? 0.26 * (1 - swayReduction) : 0.065 * (1 - swayReduction);
+      // Silky critically-damped scope aim tracking (eliminates touch micro-jitter!)
+      const aimSmooth = 1 - Math.exp(-32 * dt);
+      this.scopeBaseX += (this.scopeDesiredX - this.scopeBaseX) * aimSmooth;
+      this.scopeBaseY += (this.scopeDesiredY - this.scopeBaseY) * aimSmooth;
+
+      const baseAmp = brokenArmActive ? 0.26 * (1 - swayReduction) : 0.055 * (1 - swayReduction);
       const speed = brokenArmActive ? 3.2 : 1.75;
       this.swayOffsetX = Math.sin(nowSec * speed) * baseAmp;
       this.swayOffsetY = Math.sin(nowSec * speed * 1.85) * (baseAmp * 0.58);
@@ -105,9 +127,9 @@ export class CameraDirector {
       const aim = this.getTrueScopeAimPoint();
       this.targetPos.set(0, 1.52, PLAYER_WALL_Z - 1.2);
       this.targetLook.set(aim.x, aim.y, aim.z);
-      this.targetFov = 15.2;
+      // Guarantee at least 15.2 deg HORIZONTAL FOV inside the circular scope on all mobile screens (~7.1m width at target!)
+      this.targetFov = computeAdaptiveVerticalFov(15.2, this.aspect, 19.5);
 
-      // Instant optical cut into sniper scope so camera never passes through player's own cover wall!
       this.camera.position.copy(this.targetPos);
       this.currentLook.copy(this.targetLook);
       this.camera.fov = this.targetFov;
@@ -115,30 +137,31 @@ export class CameraDirector {
       this.camera.lookAt(this.currentLook);
       return;
     } else if (phase === 'IMPACT_CAM') {
-      // Slow-mo dramatic 3/4 overhead impact cam matching 01:05 and 01:15 of the video
-      const zOffset = this.impactSide === 'ENEMY' ? 4.4 : -4.4;
+      const zOffset = this.impactSide === 'ENEMY' ? 4.8 : -4.8;
       this.targetPos.set(
-        this.impactFocus.x + 1.85,
-        this.impactFocus.y + 2.35,
+        this.impactFocus.x + 1.9,
+        this.impactFocus.y + 2.45,
         this.impactFocus.z + zOffset
       );
       this.targetLook.set(this.impactFocus.x, this.impactFocus.y * 0.65, this.impactFocus.z);
-      this.targetFov = 36;
+      this.targetFov = computeAdaptiveVerticalFov(28, this.aspect, 38);
     } else if (phase === 'TIME_TO_HIDE_COUNTDOWN' || phase === 'PLAYER_HIDING') {
-      // Wide tactical beach view framing both full cover walls, outer lanes, pickups, and incoming laser
-      this.targetPos.set(playerX * 0.28, 4.15, PLAYER_FIGHTER_Z + 8.8);
-      this.targetLook.set(playerX * 0.18, 1.05, PLAYER_FIGHTER_Z - 2.4);
-      this.targetFov = 50;
+      // Ultra-wide mobile-adaptive beach panorama:
+      // Guarantees >= 53 deg HORIZONTAL FOV (~11.4m visible width at beach lane [-5.7, +5.7])
+      // + smooth lateral follow when running to the extreme left/right edges!
+      this.targetPos.set(playerX * 0.34, 4.75, PLAYER_FIGHTER_Z + 11.2);
+      this.targetLook.set(playerX * 0.26, 1.0, PLAYER_FIGHTER_Z - 1.8);
+      this.targetFov = computeAdaptiveVerticalFov(53, this.aspect, 54);
     } else if (phase === 'MATCH_RESULT') {
-      // Celebration hero cam matching 03:11 of the video
-      this.targetPos.set(playerX, 1.42, PLAYER_FIGHTER_Z + 3.9);
+      this.targetPos.set(playerX, 1.42, PLAYER_FIGHTER_Z + 4.1);
       this.targetLook.set(playerX, 1.12, PLAYER_FIGHTER_Z);
-      this.targetFov = 38;
+      this.targetFov = computeAdaptiveVerticalFov(26, this.aspect, 39);
     }
 
-    const lerpRate = phase === 'IMPACT_CAM' ? 9.5 : 6.8;
-    this.camera.position.lerp(this.targetPos, Math.min(1, dt * lerpRate));
-    this.currentLook.lerp(this.targetLook, Math.min(1, dt * (lerpRate + 2)));
+    const posLerp = 1 - Math.exp(-(phase === 'IMPACT_CAM' ? 11 : 8.5) * dt);
+    const lookLerp = 1 - Math.exp(-(phase === 'IMPACT_CAM' ? 13 : 10.5) * dt);
+    this.camera.position.lerp(this.targetPos, posLerp);
+    this.currentLook.lerp(this.targetLook, lookLerp);
 
     if (this.shakeTime > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
@@ -146,7 +169,7 @@ export class CameraDirector {
     }
 
     if (Math.abs(this.camera.fov - this.targetFov) > 0.05) {
-      this.camera.fov += (this.targetFov - this.camera.fov) * Math.min(1, dt * 8.5);
+      this.camera.fov += (this.targetFov - this.camera.fov) * (1 - Math.exp(-10 * dt));
       this.camera.updateProjectionMatrix();
     }
 

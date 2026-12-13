@@ -34,7 +34,11 @@ export class CombatHudUI {
   private emoteToastEl!: HTMLElement;
   private popupsLayerEl!: HTMLElement;
   private shootingBarEl!: HTMLElement;
+  private cancelStripEl!: HTMLElement;
   private hidingControlsEl!: HTMLElement;
+  private hidingHintEl!: HTMLElement;
+  private floatingJoyEl!: HTMLElement;
+  private floatingKnobEl!: HTMLElement;
 
   private ammoBtns = new Map<AmmoType, HTMLButtonElement>();
   private diveBtn!: HTMLButtonElement;
@@ -96,9 +100,14 @@ export class CombatHudUI {
 
       <div id="hud-popups-layer" class="floating-popups-layer"></div>
 
+      <!-- Dynamic Floating Touch-Anywhere Joystick Ring -->
+      <div id="hud-floating-joy" class="floating-joy-ring hidden">
+        <div id="hud-floating-knob" class="floating-joy-knob"></div>
+      </div>
+
       <button id="hud-emote-btn" class="emote-btn hud-interactive" title="Send Emote">💬</button>
 
-      <!-- Shooting Phase Tactical Ammo & Trigger Bar -->
+      <!-- Shooting Phase Tactical Ammo Bar (shown before pressing finger) -->
       <div id="hud-shooting-bar" class="shooting-bottom-bar hud-interactive hidden">
         <div class="ammo-selector-row">
           <button class="ammo-pill-btn" data-ammo="STANDARD">
@@ -118,14 +127,17 @@ export class CombatHudUI {
             <span data-count="SCATTER_SHOT">0</span>
           </button>
         </div>
-        <button id="hud-fire-btn" class="fire-trigger-btn">FIRE!</button>
       </div>
 
-      <!-- Hiding Phase Virtual Joystick + Dive-Roll & Decoy Buttons -->
+      <!-- Bottom Cancel Strip (shown while finger is pressed & aiming!) -->
+      <div id="hud-cancel-shot-strip" class="cancel-shot-strip hidden">
+        ⬇ 滑至此處放開取消開槍
+      </div>
+
+      <!-- Hiding Phase Touch-Anywhere Hint + Dive-Roll & Decoy Buttons -->
       <div id="hud-hiding-controls" class="hiding-bottom-controls hidden">
-        <div id="hud-joy-pad" class="joystick-pad">
-          <div id="hud-joy-knob" class="joystick-knob"></div>
-          <div class="joystick-hint">DRAG MOVE • PULL DOWN CROUCH / CRAWL</div>
+        <div id="hud-hiding-hint" class="hiding-touch-hint">
+          👆 畫面隨處按住左右奔跑<br/><span style="font-size:9.5px; opacity:0.82;">明確往下拉 = 蹲下 / 趴低</span>
         </div>
         <div class="hiding-action-col">
           <button id="hud-decoy-btn" class="tactical-action-btn decoy hud-interactive">
@@ -151,14 +163,14 @@ export class CombatHudUI {
     this.emoteToastEl = this.root.querySelector('#hud-emote-toast')!;
     this.popupsLayerEl = this.root.querySelector('#hud-popups-layer')!;
     this.shootingBarEl = this.root.querySelector('#hud-shooting-bar')!;
+    this.cancelStripEl = this.root.querySelector('#hud-cancel-shot-strip')!;
     this.hidingControlsEl = this.root.querySelector('#hud-hiding-controls')!;
+    this.hidingHintEl = this.root.querySelector('#hud-hiding-hint')!;
+    this.floatingJoyEl = this.root.querySelector('#hud-floating-joy')!;
+    this.floatingKnobEl = this.root.querySelector('#hud-floating-knob')!;
 
     this.diveBtn = this.root.querySelector('#hud-dive-btn')!;
     this.decoyBtn = this.root.querySelector('#hud-decoy-btn')!;
-
-    const joyPad = this.root.querySelector<HTMLElement>('#hud-joy-pad')!;
-    const joyKnob = this.root.querySelector<HTMLElement>('#hud-joy-knob')!;
-    input.bindJoystickElement(joyPad, joyKnob);
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-ammo]').forEach((btn) => {
       const ammo = btn.dataset.ammo as AmmoType;
@@ -168,11 +180,6 @@ export class CombatHudUI {
         this.sfx.playUiClick();
         input.selectAmmo(ammo);
       });
-    });
-
-    this.root.querySelector('#hud-fire-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      input.triggerFire();
     });
 
     this.diveBtn.addEventListener('click', (e) => {
@@ -196,6 +203,7 @@ export class CombatHudUI {
     phase: GamePhase;
     player: FighterState;
     enemy: FighterState;
+    input: InputController;
     bannerTitle: string;
     bannerNumber: string;
     diveCooldown: number;
@@ -207,6 +215,7 @@ export class CombatHudUI {
       phase,
       player,
       enemy,
+      input,
       bannerTitle,
       bannerNumber,
       diveCooldown,
@@ -240,8 +249,32 @@ export class CombatHudUI {
       this.phaseBannerEl.innerHTML = '';
     }
 
-    this.shootingBarEl.classList.toggle('hidden', phase !== 'PLAYER_SHOOTING');
+    const scopeTouch = input.getScopeTouchStatus();
+    const showAmmoBar = phase === 'PLAYER_SHOOTING' && !scopeTouch.isAiming;
+    const showCancelStrip = phase === 'PLAYER_SHOOTING' && scopeTouch.isAiming;
+
+    this.shootingBarEl.classList.toggle('hidden', !showAmmoBar);
+    this.cancelStripEl.classList.toggle('hidden', !showCancelStrip);
+    if (showCancelStrip) {
+      this.cancelStripEl.classList.toggle('active-cancel', scopeTouch.inCancelZone);
+      this.cancelStripEl.textContent = scopeTouch.inCancelZone
+        ? '✖ 放開手指即可取消射擊'
+        : '⬇ 放手即射擊 • 滑至此處取消';
+    }
+
+    const isHiding = phase === 'PLAYER_HIDING' || phase === 'TIME_TO_HIDE_COUNTDOWN';
     this.hidingControlsEl.classList.toggle('hidden', phase !== 'PLAYER_HIDING');
+
+    if (isHiding && input.joyActive) {
+      this.floatingJoyEl.classList.remove('hidden');
+      this.floatingJoyEl.style.left = `${input.joyOriginFrame.x}px`;
+      this.floatingJoyEl.style.top = `${input.joyOriginFrame.y}px`;
+      this.floatingKnobEl.style.transform = `translate(calc(-50% + ${input.joyKnobOffset.x}px), calc(-50% + ${input.joyKnobOffset.y}px))`;
+      if (this.hidingHintEl) this.hidingHintEl.style.opacity = '0.25';
+    } else {
+      this.floatingJoyEl.classList.add('hidden');
+      if (this.hidingHintEl) this.hidingHintEl.style.opacity = '1';
+    }
 
     if (phase === 'PLAYER_SHOOTING') {
       for (const [ammo, btn] of this.ammoBtns.entries()) {
@@ -254,10 +287,10 @@ export class CombatHudUI {
     } else if (phase === 'PLAYER_HIDING') {
       this.diveBtn.disabled = diveCooldown > 0 || player.stance === 'DIVE_ROLL';
       this.diveBtn.textContent =
-        diveCooldown > 0 ? `DIVE (${diveCooldown.toFixed(1)}s)` : '⚡ DIVE [SPACE]';
+        diveCooldown > 0 ? `DIVE (${diveCooldown.toFixed(1)}s)` : '⚡ DIVE';
 
       this.decoyBtn.disabled = player.decoyCharges <= 0;
-      this.decoyBtn.textContent = `🎭 DECOY (${player.decoyCharges}) [E]`;
+      this.decoyBtn.textContent = `🎭 DECOY (${player.decoyCharges})`;
     }
   }
 

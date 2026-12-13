@@ -84,6 +84,7 @@ class IslandSniperDuelGame {
   private matchCashPickupBonus = 0;
   private periodicPickupTimer = 2.5;
   private playerDiveCooldown = 0;
+  private playerVelX = 0;
   private outOfAmmoDelayTimer = -1;
   private impactNextPhase: GamePhase = 'TIME_TO_HIDE_COUNTDOWN';
   private playerLastDmgDisplay = 0;
@@ -292,14 +293,15 @@ class IslandSniperDuelGame {
 
   private beginPlayerShooting(): void {
     this.phase = 'PLAYER_SHOOTING';
-    this.phaseTimer = 15.0;
+    this.phaseTimer = 16.0;
     this.outOfAmmoDelayTimer = -1;
+    this.input.resetPhasePointers();
     this.cameraDirector.resetScopeAim();
     this.ensureValidSelectedAmmo(this.player);
 
     this.scopeOverlayEl.classList.remove('hidden');
     this.syncEnemyBlindCoverVisibility();
-    this.hudUI.showEmoteToast('🎯 GUESS & FIRE!');
+    this.hudUI.showEmoteToast('🎯 按住瞄準 • 放手射擊!');
   }
 
   private beginTimeToHideCountdown(nowSec: number): void {
@@ -309,6 +311,8 @@ class IslandSniperDuelGame {
     this.phaseTimer = 2.6;
     this.timeScale = 1.0;
     this.outOfAmmoDelayTimer = -1;
+    this.playerVelX = 0;
+    this.input.resetPhasePointers();
     this.scopeOverlayEl.classList.add('hidden');
     this.hudUI.hideImpactCallout();
     this.playerRig.resetPose();
@@ -701,6 +705,11 @@ class IslandSniperDuelGame {
       collectNearbyPickups(this.enemy, this.enemyBlocks, this.enemyPickups);
       this.syncEnemyBlindCoverVisibility();
 
+      if (this.input.consumeFireCancelled()) {
+        this.sfx.playUiClick();
+        this.hudUI.showEmoteToast('已取消射擊');
+      }
+
       if (this.outOfAmmoDelayTimer > 0) {
         this.outOfAmmoDelayTimer -= rawDt;
         if (this.outOfAmmoDelayTimer <= 0) {
@@ -811,6 +820,7 @@ class IslandSniperDuelGame {
       phase: this.phase,
       player: this.player,
       enemy: this.enemy,
+      input: this.input,
       bannerTitle,
       bannerNumber,
       diveCooldown: this.playerDiveCooldown,
@@ -840,10 +850,11 @@ class IslandSniperDuelGame {
 
     if (this.player.stance === 'DIVE_ROLL') {
       this.player.diveTimer -= dt;
-      const rollSpeed = 6.2 * (this.player.injuries.brokenLeg ? 0.72 : 1.0);
+      const rollSpeed = 6.6 * (this.player.injuries.brokenLeg ? 0.72 : 1.0);
+      this.playerVelX = this.player.diveDir * rollSpeed;
       this.player.x = Math.max(
         BEACH_MIN_X,
-        Math.min(BEACH_MAX_X, this.player.x + this.player.diveDir * rollSpeed * dt)
+        Math.min(BEACH_MAX_X, this.player.x + this.playerVelX * dt)
       );
       if (this.player.diveTimer <= 0) {
         this.player.stance = 'CROUCH';
@@ -851,34 +862,48 @@ class IslandSniperDuelGame {
     } else {
       if (snap.consumeDiveRoll && this.playerDiveCooldown <= 0) {
         this.player.stance = 'DIVE_ROLL';
-        this.player.diveTimer = 0.55;
+        this.player.diveTimer = 0.52;
         this.player.diveDir =
           Math.abs(snap.moveX) > 0.1
             ? snap.moveX > 0
               ? 1
               : -1
-            : this.player.x > 0
-              ? -1
-              : 1;
-        this.playerDiveCooldown = 1.25;
+            : Math.abs(this.playerVelX) > 0.3
+              ? this.playerVelX > 0
+                ? 1
+                : -1
+              : this.player.x > 0
+                ? -1
+                : 1;
+        this.playerDiveCooldown = 1.15;
         this.sfx.playDiveRoll();
       } else {
         this.player.stance = snap.stanceRequest;
         const legMult = this.player.injuries.brokenLeg ? 0.65 : 1.0;
         const stanceMult =
           this.player.stance === 'PRONE'
-            ? 0.52
+            ? 0.56
             : this.player.stance === 'CROUCH'
-              ? 0.78
+              ? 0.82
               : 1.0;
-        const speed = this.player.moveSpeed * legMult * stanceMult;
+        const maxSpeed = this.player.moveSpeed * legMult * stanceMult;
+        const targetVelX = Math.abs(snap.moveX) > 0.04 ? snap.moveX * maxSpeed : 0;
 
-        if (Math.abs(snap.moveX) > 0.04) {
+        // Silky inertial velocity interpolation (instant responsive acceleration + smooth stop!)
+        const smoothRate = Math.abs(targetVelX) > 0.05 ? 26 : 20;
+        this.playerVelX += (targetVelX - this.playerVelX) * (1 - Math.exp(-smoothRate * dt));
+        if (Math.abs(this.playerVelX) < 0.02 && targetVelX === 0) {
+          this.playerVelX = 0;
+        }
+
+        if (Math.abs(this.playerVelX) > 0.01) {
           this.player.x = Math.max(
             BEACH_MIN_X,
-            Math.min(BEACH_MAX_X, this.player.x + snap.moveX * speed * dt)
+            Math.min(BEACH_MAX_X, this.player.x + this.playerVelX * dt)
           );
-          this.player.facingDir = snap.moveX >= 0 ? 1 : -1;
+          if (Math.abs(snap.moveX) > 0.06) {
+            this.player.facingDir = snap.moveX >= 0 ? 1 : -1;
+          }
         }
       }
     }

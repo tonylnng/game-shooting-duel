@@ -513,7 +513,7 @@ export function calculatePlayerStats(profile: PlayerProfile): {
     damage,
     maxHp,
     combatPower,
-    moveSpeed: Number((4.25 * (1 + speedBonus)).toFixed(2)),
+    moveSpeed: Number((4.95 * (1 + speedBonus)).toFixed(2)),
     swayReduction: Math.min(0.6, swayReduction),
     startingAp,
     startingBuster,

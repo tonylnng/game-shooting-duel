@@ -901,7 +901,11 @@ export class CharacterRig {
         ? Math.PI * 0.5
         : -Math.PI * 0.5
       : faceTowardEnemyY;
-    this.root.rotation.y = lateralYaw;
+    // Smooth shortest-arc yaw interpolation so turning left/right feels fluid!
+    let yawDiff = lateralYaw - this.root.rotation.y;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.root.rotation.y += yawDiff * Math.min(1, dt * 18);
 
     this.rifleGroup.rotation.set(0.4, -0.9, 0.25);
 

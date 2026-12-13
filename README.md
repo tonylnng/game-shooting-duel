@@ -63,8 +63,8 @@ The game renders inside a responsive **9:16 mobile-arcade viewport** (full-scree
 
 | Phase | Mobile / Touch | Desktop Keyboard & Mouse |
 | :--- | :--- | :--- |
-| **Shooting Phase** | Drag anywhere to pan sniper scope • Tap `[1]–[4]` ammo pills • Tap **FIRE!** | Mouse drag or `WASD` / Arrow keys to aim • Click scope or `Space` / `Enter` to fire • `1–4` keys switch ammo |
-| **Hiding Phase** | Virtual Joystick (left/right = run, pull down = crouch / prone crawl) • **DIVE** & **DECOY** buttons | `A/D` or `←/→` run • `S/↓` crouch • `C` or `Left Ctrl` prone crawl • `Space` Dive-Roll • `E` Deploy Decoy |
+| **Shooting Phase** | **Press & drag anywhere** to aim scope • **Release finger to fire** (slide to bottom strip to cancel) • Tap `[1]–[4]` ammo pills | Press-drag-release with mouse or `WASD` / Arrow keys to aim + `Space` / `Enter` to fire • `1–4` keys switch ammo |
+| **Hiding Phase** | **Touch & drag anywhere** for dynamic floating joystick (left/right = sprint, pull straight down = crouch / prone crawl) • **DIVE** & **DECOY** buttons | `A/D` or `←/→` run • `S/↓` crouch • `C` or `Left Ctrl` prone crawl • `Space` Dive-Roll • `E` Deploy Decoy |
 
 ---
 

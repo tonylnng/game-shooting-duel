@@ -8,27 +8,35 @@ export interface HidingInputSnapshot {
   consumeDeployDecoy: boolean;
 }
 
+export interface ScopeTouchStatus {
+  isAiming: boolean;
+  inCancelZone: boolean;
+}
+
 export class InputController {
   private keys = new Set<string>();
 
-  // Virtual joystick state (Hiding phase)
+  // Touch-Anywhere Floating Virtual Joystick state (Hiding phase)
   public joyActive = false;
   public joyNormX = 0; // -1..1
   public joyNormY = 0; // -1..1 (positive = pulled down)
+  public joyOriginFrame = { x: 0, y: 0 };
+  public joyKnobOffset = { x: 0, y: 0 };
   private joyPointerId: number | null = null;
-  private joyOrigin = { x: 0, y: 0 };
+  private joyOriginClient = { x: 0, y: 0 };
 
   // One-shot action flags
   private pendingDiveRoll = false;
   private pendingDecoy = false;
   private pendingFire = false;
+  private pendingFireCancelled = false;
   private pendingAmmoSwitch: AmmoType | null = null;
 
-  // Scope aiming drag/mouse state
+  // Press-Drag-to-Aim & Release-to-Fire state (Shooting phase)
   private scopeDragging = false;
   private scopePointerId: number | null = null;
   private scopeLastPt = { x: 0, y: 0 };
-  private scopeDragDist = 0;
+  private scopeInCancelZone = false;
 
   private frameEl: HTMLElement;
   private cameraDirector: CameraDirector;
@@ -44,7 +52,7 @@ export class InputController {
     this.getPhase = getPhase;
 
     this.bindKeyboard();
-    this.bindScopePointers();
+    this.bindUnifiedFramePointers();
   }
 
   public triggerDiveRoll(): void {
@@ -69,10 +77,34 @@ export class InputController {
     return f;
   }
 
+  public consumeFireCancelled(): boolean {
+    const c = this.pendingFireCancelled;
+    this.pendingFireCancelled = false;
+    return c;
+  }
+
   public consumeAmmoSwitch(): AmmoType | null {
     const a = this.pendingAmmoSwitch;
     this.pendingAmmoSwitch = null;
     return a;
+  }
+
+  public getScopeTouchStatus(): ScopeTouchStatus {
+    return {
+      isAiming: this.scopeDragging,
+      inCancelZone: this.scopeDragging && this.scopeInCancelZone,
+    };
+  }
+
+  public resetPhasePointers(): void {
+    this.scopeDragging = false;
+    this.scopePointerId = null;
+    this.scopeInCancelZone = false;
+    this.joyActive = false;
+    this.joyPointerId = null;
+    this.joyNormX = 0;
+    this.joyNormY = 0;
+    this.joyKnobOffset = { x: 0, y: 0 };
   }
 
   public readHidingInput(): HidingInputSnapshot {
@@ -84,8 +116,15 @@ export class InputController {
 
     let stanceRequest: 'STAND' | 'CROUCH' | 'PRONE' = 'STAND';
     if (this.joyActive) {
-      if (this.joyNormY > 0.68) stanceRequest = 'PRONE';
-      else if (this.joyNormY > 0.28) stanceRequest = 'CROUCH';
+      // Anti-accidental-crouch angle cone protection:
+      // Thumb sweeping left/right naturally arcs slightly downward — only enter CROUCH or PRONE
+      // when pulling decisively downward rather than sweeping horizontally!
+      const absX = Math.abs(this.joyNormX);
+      if (this.joyNormY > 0.76 && this.joyNormY > absX * 1.25) {
+        stanceRequest = 'PRONE';
+      } else if (this.joyNormY > 0.46 && this.joyNormY > absX * 0.88) {
+        stanceRequest = 'CROUCH';
+      }
     } else {
       if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) {
         stanceRequest = 'PRONE';
@@ -116,59 +155,8 @@ export class InputController {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ay += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ay -= 1;
     if (ax !== 0 || ay !== 0) {
-      this.cameraDirector.panScope(ax * 3.8 * dt, ay * 2.6 * dt);
+      this.cameraDirector.panScope(ax * 4.4 * dt, ay * 3.0 * dt);
     }
-  }
-
-  /**
-   * Binds the translucent virtual joystick pad element when Hiding HUD mounts.
-   */
-  public bindJoystickElement(padEl: HTMLElement, knobEl: HTMLElement): void {
-    const maxRadius = 46;
-
-    const updateKnob = (clientX: number, clientY: number) => {
-      const dx = clientX - this.joyOrigin.x;
-      const dy = clientY - this.joyOrigin.y;
-      const dist = Math.hypot(dx, dy);
-      const clamped = Math.min(maxRadius, dist);
-      const angle = Math.atan2(dy, dx);
-      const kx = Math.cos(angle) * clamped;
-      const ky = Math.sin(angle) * clamped;
-
-      this.joyNormX = Number((kx / maxRadius).toFixed(3));
-      this.joyNormY = Number((ky / maxRadius).toFixed(3));
-      knobEl.style.transform = `translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
-    };
-
-    padEl.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      padEl.setPointerCapture(e.pointerId);
-      const rect = padEl.getBoundingClientRect();
-      this.joyActive = true;
-      this.joyPointerId = e.pointerId;
-      this.joyOrigin = {
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-      };
-      updateKnob(e.clientX, e.clientY);
-    });
-
-    padEl.addEventListener('pointermove', (e) => {
-      if (!this.joyActive || e.pointerId !== this.joyPointerId) return;
-      updateKnob(e.clientX, e.clientY);
-    });
-
-    const release = (e: PointerEvent) => {
-      if (e.pointerId !== this.joyPointerId) return;
-      this.joyActive = false;
-      this.joyPointerId = null;
-      this.joyNormX = 0;
-      this.joyNormY = 0;
-      knobEl.style.transform = 'translate(-50%, -50%)';
-    };
-
-    padEl.addEventListener('pointerup', release);
-    padEl.addEventListener('pointercancel', release);
   }
 
   private bindKeyboard(): void {
@@ -205,43 +193,131 @@ export class InputController {
     });
   }
 
-  private bindScopePointers(): void {
+  /**
+   * Unified Touch-Anywhere Pointer Handler for BOTH Phases:
+   * - PLAYER_SHOOTING: Press anywhere -> drag smoothly to aim -> release finger to FIRE!
+   *   (Sliding finger into bottom 58px cancel strip before releasing cancels the shot.)
+   * - PLAYER_HIDING / TIME_TO_HIDE_COUNTDOWN: Press anywhere -> dynamic floating joystick
+   *   with follow-thumb origin for zero-lag direction reversals!
+   */
+  private bindUnifiedFramePointers(): void {
+    const maxJoyRadius = 42;
+    const fullSpeedHorizPx = 30; // Reach 100% horizontal sprint speed with just 30px thumb movement!
+
+    const isCancelStripY = (clientY: number): boolean => {
+      const rect = this.frameEl.getBoundingClientRect();
+      return rect.bottom - clientY <= 56;
+    };
+
+    const updateFloatingJoystick = (clientX: number, clientY: number) => {
+      let dx = clientX - this.joyOriginClient.x;
+      let dy = clientY - this.joyOriginClient.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Dynamic follow-thumb origin: if thumb drags past maxJoyRadius, drag the origin along
+      // so reversing direction left <-> right is 100% instantaneous!
+      if (dist > maxJoyRadius) {
+        const excess = dist - maxJoyRadius;
+        const ux = dx / dist;
+        const uy = dy / dist;
+        this.joyOriginClient.x += ux * excess;
+        this.joyOriginClient.y += uy * excess;
+        dx = clientX - this.joyOriginClient.x;
+        dy = clientY - this.joyOriginClient.y;
+      }
+
+      const rect = this.frameEl.getBoundingClientRect();
+      this.joyOriginFrame = {
+        x: this.joyOriginClient.x - rect.left,
+        y: this.joyOriginClient.y - rect.top,
+      };
+      this.joyKnobOffset = { x: dx, y: dy };
+
+      // Decouple horizontal speed from minor vertical thumb drift so horizontal sprints stay 100% full speed!
+      const rawX = Math.max(-1, Math.min(1, dx / fullSpeedHorizPx));
+      const deadzoneX = Math.abs(rawX) < 0.08 ? 0 : rawX;
+      this.joyNormX = Number(deadzoneX.toFixed(3));
+      this.joyNormY = Number(Math.max(-1, Math.min(1, dy / maxJoyRadius)).toFixed(3));
+    };
+
     this.frameEl.addEventListener('pointerdown', (e) => {
-      if (this.getPhase() !== 'PLAYER_SHOOTING') return;
       const target = e.target as HTMLElement;
       if (target.closest('button') || target.closest('.hud-interactive')) return;
 
-      this.scopeDragging = true;
-      this.scopePointerId = e.pointerId;
-      this.scopeLastPt = { x: e.clientX, y: e.clientY };
-      this.scopeDragDist = 0;
+      const phase = this.getPhase();
+
+      if (phase === 'PLAYER_SHOOTING' && !this.scopeDragging) {
+        this.frameEl.setPointerCapture(e.pointerId);
+        this.scopeDragging = true;
+        this.scopePointerId = e.pointerId;
+        this.scopeLastPt = { x: e.clientX, y: e.clientY };
+        this.scopeInCancelZone = false;
+      } else if (
+        (phase === 'PLAYER_HIDING' || phase === 'TIME_TO_HIDE_COUNTDOWN') &&
+        !this.joyActive
+      ) {
+        this.frameEl.setPointerCapture(e.pointerId);
+        this.joyActive = true;
+        this.joyPointerId = e.pointerId;
+        this.joyOriginClient = { x: e.clientX, y: e.clientY };
+        updateFloatingJoystick(e.clientX, e.clientY);
+      }
     });
 
-    window.addEventListener('pointermove', (e) => {
-      if (this.getPhase() !== 'PLAYER_SHOOTING') return;
+    this.frameEl.addEventListener('pointermove', (e) => {
+      const phase = this.getPhase();
 
       if (this.scopeDragging && e.pointerId === this.scopePointerId) {
+        if (phase !== 'PLAYER_SHOOTING') {
+          this.scopeDragging = false;
+          this.scopePointerId = null;
+          return;
+        }
         const dx = e.clientX - this.scopeLastPt.x;
         const dy = e.clientY - this.scopeLastPt.y;
         this.scopeLastPt = { x: e.clientX, y: e.clientY };
-        this.scopeDragDist += Math.hypot(dx, dy);
 
         const rect = this.frameEl.getBoundingClientRect();
-        const sensX = 8.4 / Math.max(260, rect.width);
-        const sensY = 4.6 / Math.max(400, rect.height);
+        // Responsive 1-thumb sweep sensitivity across wide [-6.1, +6.1] island width
+        const sensX = 11.8 / Math.max(260, rect.width);
+        const sensY = 6.4 / Math.max(400, rect.height);
         this.cameraDirector.panScope(dx * sensX, -dy * sensY);
+        this.scopeInCancelZone = isCancelStripY(e.clientY);
+      } else if (this.joyActive && e.pointerId === this.joyPointerId) {
+        if (phase !== 'PLAYER_HIDING' && phase !== 'TIME_TO_HIDE_COUNTDOWN') {
+          this.joyActive = false;
+          this.joyPointerId = null;
+          return;
+        }
+        updateFloatingJoystick(e.clientX, e.clientY);
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
-      if (!this.scopeDragging || e.pointerId !== this.scopePointerId) return;
-      this.scopeDragging = false;
-      this.scopePointerId = null;
+    const handleRelease = (e: PointerEvent, cancelledBySystem: boolean) => {
+      if (this.scopeDragging && e.pointerId === this.scopePointerId) {
+        const shouldCancel = cancelledBySystem || isCancelStripY(e.clientY) || this.scopeInCancelZone;
+        this.scopeDragging = false;
+        this.scopePointerId = null;
+        this.scopeInCancelZone = false;
 
-      // On desktop mouse, a quick click (without dragging) on the scope fires cleanly!
-      if (e.pointerType === 'mouse' && this.scopeDragDist < 7 && this.getPhase() === 'PLAYER_SHOOTING') {
-        this.pendingFire = true;
+        if (this.getPhase() === 'PLAYER_SHOOTING') {
+          if (shouldCancel) {
+            this.pendingFireCancelled = true;
+          } else {
+            // Release finger -> FIRE IMMEDIATELY!
+            this.pendingFire = true;
+          }
+        }
+      } else if (this.joyActive && e.pointerId === this.joyPointerId) {
+        this.joyActive = false;
+        this.joyPointerId = null;
+        this.joyNormX = 0;
+        this.joyNormY = 0;
+        this.joyKnobOffset = { x: 0, y: 0 };
       }
-    });
+    };
+
+    this.frameEl.addEventListener('pointerup', (e) => handleRelease(e, false));
+    this.frameEl.addEventListener('pointercancel', (e) => handleRelease(e, true));
   }
 }

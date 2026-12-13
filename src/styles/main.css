@@ -39,9 +39,8 @@ body {
 
 #arcade-frame {
   position: relative;
-  width: min(100vw, calc(100dvh * 9 / 16));
+  width: 100vw;
   height: 100dvh;
-  max-width: 480px;
   overflow: hidden;
   background: #38bdf8;
   box-shadow:
@@ -50,10 +49,11 @@ body {
   touch-action: none;
 }
 
-@media (min-width: 540px) {
+@media (min-width: 560px) {
   #arcade-frame {
     height: min(96dvh, 860px);
     width: calc(min(96dvh, 860px) * 9 / 16);
+    max-width: 500px;
     border-radius: 26px;
   }
 }
@@ -82,10 +82,10 @@ body {
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    circle closest-side at 50% 47%,
-    rgba(0, 0, 0, 0) 76%,
-    rgba(6, 10, 18, 0.55) 84%,
-    rgba(3, 6, 12, 0.95) 90%,
+    circle closest-side at 50% 46%,
+    rgba(0, 0, 0, 0) 82%,
+    rgba(6, 10, 18, 0.5) 89%,
+    rgba(3, 6, 12, 0.94) 95%,
     rgba(2, 4, 8, 0.98) 100%
   );
 }
@@ -96,20 +96,11 @@ body {
   transition: background 0.18s ease;
 }
 
-#scope-tint.thermal-active {
-  background: radial-gradient(
-    circle closest-side at 50% 47%,
-    rgba(139, 92, 246, 0.24) 0%,
-    rgba(6, 182, 212, 0.34) 72%,
-    rgba(0, 0, 0, 0) 86%
-  );
-}
-
 #scope-lens-ring {
   position: absolute;
-  top: 47%;
+  top: 46%;
   left: 50%;
-  width: 84%;
+  width: 92%;
   aspect-ratio: 1 / 1;
   transform: translate(-50%, -50%);
 }
@@ -910,7 +901,32 @@ button:active {
   font-weight: 900;
 }
 
-/* Hiding Bottom Controls: Translucent Joystick + Dive & Decoy Buttons */
+.cancel-shot-strip {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  background: rgba(15, 23, 42, 0.86);
+  border-top: 2px dashed rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+
+.cancel-shot-strip.active-cancel {
+  background: rgba(220, 38, 38, 0.94);
+  border-top: 2.5px solid #ffffff;
+  color: #ffffff;
+}
+
+/* Hiding Bottom Controls: Floating Touch-Anywhere Joystick + Dive & Decoy Buttons */
 .hiding-bottom-controls {
   position: absolute;
   bottom: 16px;
@@ -923,40 +939,41 @@ button:active {
   pointer-events: none;
 }
 
-.joystick-pad {
-  position: relative;
-  width: 170px;
-  height: 108px;
-  background: rgba(30, 24, 20, 0.24);
-  border: 2.5px solid rgba(255, 255, 255, 0.36);
-  border-radius: 20px;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.joystick-hint {
-  position: absolute;
-  bottom: 5px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 9px;
+.hiding-touch-hint {
+  background: rgba(12, 20, 36, 0.56);
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  border-radius: 14px;
+  padding: 8px 12px;
+  font-size: 11px;
   font-weight: 800;
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.92);
   pointer-events: none;
 }
 
-.joystick-knob {
+.floating-joy-ring {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  margin-left: -48px;
+  margin-top: -48px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.28);
+  border: 2.5px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+  z-index: 16;
+}
+
+.floating-joy-knob {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 46px;
-  height: 46px;
+  width: 42px;
+  height: 42px;
   transform: translate(-50%, -50%);
-  background: radial-gradient(circle at 35% 35%, #ffffff, #cbd5e1);
-  border: 2px solid rgba(0, 0, 0, 0.25);
+  background: radial-gradient(circle at 35% 35%, #ffffff, #bae6fd);
+  border: 2px solid rgba(15, 23, 42, 0.35);
   border-radius: 50%;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
   pointer-events: none;
 }
 
