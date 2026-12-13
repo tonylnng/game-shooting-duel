@@ -1,0 +1,52 @@
+name: shootingduel
+
+services:
+  shootingduel-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: shootingduel-web:latest
+    container_name: shootingduel-web
+    restart: unless-stopped
+    networks:
+      - shootingduel-net
+    volumes:
+      - shootingduel-web-data:/data
+      - shootingduel-web-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  shootingduel-proxy:
+    image: caddy:2-alpine
+    container_name: shootingduel-proxy
+    restart: unless-stopped
+    depends_on:
+      - shootingduel-web
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    networks:
+      - shootingduel-net
+    volumes:
+      - ./deploy/Caddyfile.proxy:/etc/caddy/Caddyfile:ro
+      - shootingduel-proxy-data:/data
+      - shootingduel-proxy-config:/config
+
+networks:
+  shootingduel-net:
+    name: shootingduel-net
+    driver: bridge
+
+volumes:
+  shootingduel-web-data:
+    name: shootingduel-web-data
+  shootingduel-web-config:
+    name: shootingduel-web-config
+  shootingduel-proxy-data:
+    name: shootingduel-proxy-data
+  shootingduel-proxy-config:
+    name: shootingduel-proxy-config

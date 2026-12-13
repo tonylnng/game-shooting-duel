@@ -1,0 +1,16 @@
+shooting-duel.toniclab.ai {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  reverse_proxy https://shootingduel-web:8443 {
+    transport http {
+      tls_insecure_skip_verify
+    }
+  }
+}
